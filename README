@@ -1,0 +1,364 @@
+Summary: How Everything Fits Together
+Architecture Flow
+Client (JSON) → Controller → Service → Repository → PostgreSQL
+                    ↓            ↓
+               Validation    Business Logic
+                    ↓            ↓
+              DTOs/Mapper   Entity Mapping
+Key Concepts Explained
+1. JSON Handling (Automatic with Jackson)
+
+@RestController automatically converts Java objects to JSON responses
+@RequestBody automatically converts incoming JSON to Java objects
+No manual JSON parsing needed!
+
+2. Data Storage (PostgreSQL)
+
+The Employee entity maps to the employees table
+spring.jpa.hibernate.ddl-auto=update creates/updates tables automatically
+Data persists in your PostgreSQL database
+
+3. PUT vs PATCH
+PUTPATCHReplace entire resourceUpdate specific fields onlyAll fields requiredOnly changed fields sentIdempotentIdempotentEmployeeRequestDTOEmployeePatchDTO
+4. Layer Responsibilities
+LayerPurposeControllerHandle HTTP requests/responsesServiceBusiness logic and validationRepositoryDatabase operationsDTOsData transfer between layersMapperConvert between Entity and DTOsException HandlerCentralized error handling
+Quick Setup Steps
+
+Create database: CREATE DATABASE employee_db;
+Update application.properties with your PostgreSQL password
+Run the application
+Test with the cURL commands provided
+
+
+*************************************************************************************
+
+Design Patterns in Our Spring Boot CRUD Application
+1. Repository Pattern (DAO Pattern)
+Where: EmployeeRepository.java
+What it is: Abstracts the data access layer, providing a collection-like interface for accessing domain objects.
+Why we use it:
+
+Separates business logic from data access logic
+Makes it easy to switch databases (PostgreSQL → MySQL) without changing service code
+Centralizes all database queries in one place
+Makes testing easier (can mock the repository)
+
+How it works:
+java// Repository hides all SQL complexity
+public interface EmployeeRepository extends JpaRepository<Employee, Long> {
+    Optional<Employee> findByEmail(String email);
+    // Spring generates: SELECT * FROM employees WHERE email = ?
+}
+
+// Service just calls simple methods - no SQL knowledge needed
+Employee emp = employeeRepository.findById(1L);
+employeeRepository.save(employee);
+employeeRepository.deleteById(1L);
+
+2. DTO Pattern (Data Transfer Object)
+Where: EmployeeRequestDTO.java, EmployeeResponseDTO.java, EmployeePatchDTO.java
+What it is: Objects that carry data between layers/processes, decoupled from the actual entity.
+Why we use it:
+
+Security: Hide internal fields (like passwords, internal IDs)
+Flexibility: API contract stays stable even if Entity changes
+Validation: Validate input before it reaches the database
+Optimization: Send only necessary data over the network
+
+How it works:
+java// Entity (internal) - has everything
+public class Employee {
+    private Long id;
+    private String password;      // Internal - never expose!
+    private String internalCode;  // Internal - never expose!
+    private LocalDateTime createdAt;
+    // ... more fields
+}
+
+// Response DTO (external) - only what client needs
+public class EmployeeResponseDTO {
+    private Long id;
+    private String firstName;
+    private String email;
+    // No password, no internal fields!
+}
+
+3. Layered Architecture Pattern
+Where: Controller → Service → Repository
+What it is: Separates application into distinct layers with specific responsibilities.
+Why we use it:
+
+Separation of Concerns: Each layer has one job
+Maintainability: Changes in one layer don't affect others
+Testability: Can test each layer independently
+Reusability: Service can be used by multiple controllers
+
+How it works:
+┌─────────────────────────────────────────────────────────┐
+│  CONTROLLER LAYER (Presentation)                        │
+│  - Handles HTTP requests/responses                      │
+│  - Input validation                                     │
+│  - NO business logic!                                   │
+├─────────────────────────────────────────────────────────┤
+│  SERVICE LAYER (Business)                               │
+│  - Business rules and logic                             │
+│  - Transaction management                               │
+│  - Coordinates between repositories                     │
+├─────────────────────────────────────────────────────────┤
+│  REPOSITORY LAYER (Data Access)                         │
+│  - Database operations                                  │
+│  - Query execution                                      │
+│  - NO business logic!                                   │
+├─────────────────────────────────────────────────────────┤
+│  DATABASE (PostgreSQL)                                  │
+└─────────────────────────────────────────────────────────┘
+
+4. Dependency Injection Pattern (IoC)
+Where: Throughout the application (@Autowired, @RequiredArgsConstructor)
+What it is: Objects receive their dependencies from external sources rather than creating them.
+Why we use it:
+
+Loose Coupling: Classes don't create their dependencies
+Testability: Easy to inject mock objects for testing
+Flexibility: Can swap implementations without changing code
+Managed Lifecycle: Spring manages object creation and destruction
+
+How it works:
+java// ❌ WITHOUT Dependency Injection (tight coupling)
+public class EmployeeService {
+    private EmployeeRepository repo = new EmployeeRepositoryImpl(); // Hard-coded!
+}
+
+// ✅ WITH Dependency Injection (loose coupling)
+@Service
+@RequiredArgsConstructor
+public class EmployeeService {
+    private final EmployeeRepository repo; // Injected by Spring!
+}
+
+// Spring automatically:
+// 1. Creates EmployeeRepository bean
+// 2. Creates EmployeeService bean
+// 3. Injects repository into service
+
+5. Builder Pattern
+Where: EmployeeResponseDTO.java, ApiResponse.java, ErrorResponse.java
+What it is: Constructs complex objects step by step, separating construction from representation.
+Why we use it:
+
+Readability: Clear what each value represents
+Immutability: Can create immutable objects easily
+Flexibility: Optional parameters without multiple constructors
+Fluent API: Method chaining makes code readable
+
+How it works:
+java// ❌ WITHOUT Builder (confusing with many parameters)
+new EmployeeResponseDTO(1L, "John", "Doe", "john@example.com",
+                        "Engineering", 75000.0, now, now);
+
+// ✅ WITH Builder (clear and readable)
+EmployeeResponseDTO.builder()
+    .id(1L)
+    .firstName("John")
+    .lastName("Doe")
+    .email("john@example.com")
+    .department("Engineering")
+    .salary(75000.0)
+    .build();
+
+6. Factory Pattern (Static Factory Methods)
+Where: ApiResponse.java
+What it is: Provides methods for creating objects without exposing instantiation logic.
+Why we use it:
+
+Named Constructors: Method names describe what's being created
+Encapsulation: Hide construction complexity
+Consistency: Ensure objects are created correctly
+
+How it works:
+javapublic class ApiResponse<T> {
+    // Static factory methods with meaningful names
+    public static <T> ApiResponse<T> success(String message, T data) {
+        return ApiResponse.<T>builder()
+                .success(true)
+                .message(message)
+                .data(data)
+                .timestamp(LocalDateTime.now())
+                .build();
+    }
+
+    public static <T> ApiResponse<T> error(String message) {
+        return ApiResponse.<T>builder()
+                .success(false)
+                .message(message)
+                .timestamp(LocalDateTime.now())
+                .build();
+    }
+}
+
+// Usage - very readable!
+return ApiResponse.success("Employee created", employee);
+return ApiResponse.error("Employee not found");
+
+7. Singleton Pattern
+Where: All Spring Beans (@Service, @Repository, @Component, @RestController)
+What it is: Ensures a class has only one instance throughout the application.
+Why we use it:
+
+Resource Efficiency: One instance shared across application
+Consistency: Same state everywhere
+Memory Efficient: No duplicate objects
+
+How it works:
+java@Service  // Spring creates ONE instance of this class
+public class EmployeeService {
+    // This single instance is shared by all controllers
+}
+
+@RestController
+public class EmployeeController {
+    private final EmployeeService service; // Same instance everywhere!
+}
+
+@RestController
+public class ReportController {
+    private final EmployeeService service; // Same instance as above!
+}
+
+8. Template Method Pattern
+Where: JpaRepository (Spring Data JPA)
+What it is: Defines skeleton of algorithm in base class, letting subclasses override specific steps.
+Why we use it:
+
+Code Reuse: Common operations defined once
+Consistency: Standard behavior across repositories
+Extensibility: Override only what you need
+
+How it works:
+java// JpaRepository provides template methods
+public interface JpaRepository<T, ID> {
+    T save(T entity);           // Template: handles INSERT/UPDATE
+    Optional<T> findById(ID id); // Template: handles SELECT
+    void deleteById(ID id);      // Template: handles DELETE
+    // ... many more
+}
+
+// We just extend and get all functionality
+public interface EmployeeRepository extends JpaRepository<Employee, Long> {
+    // All CRUD operations ready to use!
+    // Add custom methods as needed
+}
+
+9. Proxy Pattern
+Where: Spring AOP, @Transactional, Repository implementations
+What it is: Provides a surrogate/placeholder to control access to an object.
+Why we use it:
+
+Transaction Management: Proxy starts/commits/rollbacks transactions
+Lazy Loading: Load data only when needed
+Cross-cutting Concerns: Add behavior without modifying code
+
+How it works:
+java@Service
+@Transactional  // Spring creates a PROXY around this class
+public class EmployeeService {
+
+    public void createEmployee(EmployeeRequestDTO dto) {
+        // Proxy does: BEGIN TRANSACTION
+        employeeRepository.save(employee);
+        // Proxy does: COMMIT (or ROLLBACK on exception)
+    }
+}
+
+// What Spring actually creates:
+// EmployeeService$$Proxy → wraps → EmployeeService
+
+10. Strategy Pattern (Implicit)
+Where: Exception Handlers in GlobalExceptionHandler
+What it is: Defines a family of algorithms, encapsulates each one, makes them interchangeable.
+Why we use it:
+
+Flexibility: Different handling for different exceptions
+Open/Closed: Add new handlers without modifying existing ones
+Clean Code: Each exception type has dedicated handler
+
+How it works:
+java@RestControllerAdvice
+public class GlobalExceptionHandler {
+
+    // Strategy 1: Handle not found
+    @ExceptionHandler(ResourceNotFoundException.class)
+    public ResponseEntity<?> handleNotFound(ResourceNotFoundException ex) {
+        return ResponseEntity.status(404).body(...);
+    }
+
+    // Strategy 2: Handle duplicates
+    @ExceptionHandler(DuplicateResourceException.class)
+    public ResponseEntity<?> handleDuplicate(DuplicateResourceException ex) {
+        return ResponseEntity.status(409).body(...);
+    }
+
+    // Strategy 3: Handle validation
+    @ExceptionHandler(MethodArgumentNotValidException.class)
+    public ResponseEntity<?> handleValidation(MethodArgumentNotValidException ex) {
+        return ResponseEntity.status(400).body(...);
+    }
+}
+
+Summary Table
+PatternWhere UsedMain BenefitRepositoryEmployeeRepositoryAbstracts data accessDTORequest/Response DTOsDecouples API from EntityLayered ArchitectureController→Service→RepoSeparation of concernsDependency Injection@RequiredArgsConstructorLoose couplingBuilderDTOs, ApiResponseReadable object creationFactoryApiResponse.success()Named object creationSingletonAll Spring BeansOne shared instanceTemplate MethodJpaRepositoryCode reuseProxy@TransactionalCross-cutting concernsStrategyGlobalExceptionHandlerFlexible algorithms
+
+
+
+
+
+
+
+┌──────────────────────────────────┐
+                         │         CLIENT REQUEST           │
+                         │     (JSON: {"name": "John"})     │
+                         └────────────────┬─────────────────┘
+                                          │
+                                          ▼
+┌─────────────────────────────────────────────────────────────────────────────┐
+│                              CONTROLLER LAYER                                │
+│  ┌─────────────────────────────────────────────────────────────────────┐   │
+│  │ @RestController (Singleton Pattern)                                  │   │
+│  │                                                                      │   │
+│  │ Dependency Injection → EmployeeService injected by Spring           │   │
+│  │                                                                      │   │
+│  │ @RequestBody → JSON automatically converted to DTO                  │   │
+│  └─────────────────────────────────────────────────────────────────────┘   │
+└─────────────────────────────────────────────────────────────────────────────┘
+                                          │
+                              DTO Pattern │ (EmployeeRequestDTO)
+                                          ▼
+┌─────────────────────────────────────────────────────────────────────────────┐
+│                               SERVICE LAYER                                  │
+│  ┌─────────────────────────────────────────────────────────────────────┐   │
+│  │ @Service (Singleton Pattern)                                         │   │
+│  │ @Transactional (Proxy Pattern - wraps method in transaction)        │   │
+│  │                                                                      │   │
+│  │ Dependency Injection → Repository + Mapper injected                 │   │
+│  │                                                                      │   │
+│  │ Business Logic: validation, rules, coordination                     │   │
+│  └─────────────────────────────────────────────────────────────────────┘   │
+└─────────────────────────────────────────────────────────────────────────────┘
+                                          │
+                                          ▼
+┌─────────────────────────────────────────────────────────────────────────────┐
+│                             REPOSITORY LAYER                                 │
+│  ┌─────────────────────────────────────────────────────────────────────┐   │
+│  │ Repository Pattern (DAO)                                             │   │
+│  │ Template Method Pattern (JpaRepository provides CRUD templates)     │   │
+│  │ Proxy Pattern (Spring creates proxy implementation at runtime)      │   │
+│  │                                                                      │   │
+│  │ findById() → SELECT * FROM employees WHERE id = ?                   │   │
+│  │ save()     → INSERT/UPDATE                                          │   │
+│  └─────────────────────────────────────────────────────────────────────┘   │
+└─────────────────────────────────────────────────────────────────────────────┘
+                                          │
+                                          ▼
+                         ┌──────────────────────────────────┐
+                         │          PostgreSQL DB           │
+                         └──────────────────────────────────┘
